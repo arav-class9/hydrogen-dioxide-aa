@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Chemistry Lab - Interactive</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #0f172a; }
+        canvas { display: block; }
+    </style>
+</head>
+<body class="text-white font-sans">
+
+    <div class="absolute top-0 left-0 z-10 p-6 max-w-sm bg-slate-900/80 backdrop-blur-md m-4 rounded-xl border border-slate-700 shadow-2xl pointer-events-auto">
+        <h1 class="text-2xl font-bold text-emerald-400 mb-2">3D Virtual Chem Lab</h1>
+        <p class="text-sm text-slate-300 mb-4">Click and drag your mouse/cursor to rotate the camera. Scroll to zoom.</p>
+        
+        <div id="controls" class="space-y-3">
+            <button onclick="loadAtom('hydrogen')" class="w-full py-2 px-4 bg-blue-600 hover:bg-blue-500 rounded-lg font-medium transition cursor-pointer">
+                View Hydrogen Atom (H)
+            </button>
+            <button onclick="loadAtom('oxygen')" class="w-full py-2 px-4 bg-red-600 hover:bg-red-500 rounded-lg font-medium transition cursor-pointer">
+                View Oxygen Atom (O)
+            </button>
+            <hr class="border-slate-700 my-4">
+            <button onclick="triggerReaction()" class="w-full py-3 px-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg transition shadow-lg shadow-emerald-500/20 cursor-pointer">
+                Combine: Make Water (H₂O)
+            </button>
+        </div>
+
+        <div class="mt-4 p-3 bg-slate-950/50 rounded-lg border border-slate-800 text-xs text-slate-400">
+            <span class="font-semibold text-slate-200">Current View:</span> 
+            <span id="status-text">Hydrogen Atom</span>
+        </div>
+    </div>
+
+    <div id="canvas-container" class="w-screen h-screen"></div>
+
+    <script>
+        // --- 1. SETUP THREE.JS SCENE & CAMERA ---
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x0f172a); 
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 3, 8); // Position camera slightly higher for a better initial angle
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        container.appendChild(renderer.domElement);
+
+        // --- 2. ADD MOUSE/CURSOR CONTROLS ---
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true; // Makes movement feel smoother
+        controls.dampingFactor = 0.05;
+        controls.maxDistance = 20;     // Limits how far you can zoom out
+        controls.minDistance = 3;      // Limits how close you can zoom in
+
+        // --- 3. LIGHTING ---
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+
+        const pointLight1 = new THREE.PointLight(0xffffff, 1);
+        pointLight1.position.set(5, 10, 5);
+        scene.add(pointLight1);
+
+        const pointLight2 = new THREE.PointLight(0xffffff, 0.5);
+        pointLight2.position.set(-5, -5, -5);
+        scene.add(pointLight2);
+
+        // --- 4. GEOMETRIES & MATERIALS ---
+        const sphereGeo = new THREE.SphereGeometry(1, 32, 32);
+        const smallSphereGeo = new THREE.SphereGeometry(0.15, 16, 16);
+        
+        const materials = {
+            proton: new THREE.MeshPhongMaterial({ color: 0xef4444, shininess: 80 }), 
+            neutron: new THREE.MeshPhongMaterial({ color: 0x3b82f6, shininess: 80 }), 
+            electron: new THREE.MeshPhongMaterial({ color: 0xeab308, emissive: 0x332200 }), 
+            oxygenCore: new THREE.MeshPhongMaterial({ color: 0xdc2626, shininess: 80 })
+        };
+
+        let currentGroup = new THREE.Group();
+        scene.add(currentGroup);
+        let electrons = []; 
+
+        // --- 5. CLEANUP FUNCTION ---
+        function clearScene() {
+            while(currentGroup.children.length > 0){ 
+                currentGroup.remove(currentGroup.children[0]); 
+            }
+            electrons = [];
+        }
+
+        // --- 6. ATOM DATA BUILDERS ---
+        function loadAtom(type) {
+            clearScene();
+            const status = document.getElementById('status-text');
+
+            if (type === 'hydrogen') {
+                status.innerText = "Hydrogen (1 Proton, 1 Electron)";
+                
+                // Nucleus (1 Proton)
+                const proton = new THREE.Mesh(sphereGeo, materials.proton);
+                proton.scale.set(0.4, 0.4, 0.4);
+                currentGroup.add(proton);
+
+                // Orbit Ring
+                createOrbitRing(3);
+
+                // Electron
+                const electron = new THREE.Mesh(smallSphereGeo, materials.electron);
+                electrons.push({ mesh: electron, radius: 3, speed: 0.03, angle: 0 });
+                currentGroup.add(electron);
+
+            } else if (type === 'oxygen') {
+                status.innerText = "Oxygen (8 Protons/Neutrons, 8 Electrons)";
+                
+                // Nucleus Cluster
+                for(let i=0; i<8; i++) {
+                    const mesh = new THREE.Mesh(sphereGeo, i % 2 === 0 ? materials.proton : materials.neutron);
+                    mesh.scale.set(0.3, 0.3, 0.3);
+                    mesh.position.set(
+                        Math.sin(i) * 0.2, 
+                        Math.cos(i) * 0.2, 
+                        (Math.random() - 0.5) * 0.2
+                    );
+                    currentGroup.add(mesh);
+                }
+
+                // Inner Orbit (2 electrons)
+                createOrbitRing(2);
+                for(let i=0; i<2; i++) {
+                    const electron = new THREE.Mesh(smallSphereGeo, materials.electron);
+                    electrons.push({ mesh: electron, radius: 2, speed: 0.04, angle: (i * Math.PI) });
+                    currentGroup.add(electron);
+                }
+
+                // Outer Orbit (6 electrons)
+                createOrbitRing(4);
+                for(let i=0; i<6; i++) {
+                    const electron = new THREE.Mesh(smallSphereGeo, materials.electron);
+                    electrons.push({ mesh: electron, radius: 4, speed: 0.02, angle: (i * (Math.PI / 3)) });
+                    currentGroup.add(electron);
+                }
+            }
+        }
+
+        function createOrbitRing(radius) {
+            const geometry = new THREE.RingGeometry(radius - 0.02, radius + 0.02, 64);
+            const material = new THREE.MeshBasicMaterial({ color: 0x475569, side: THREE.DoubleSide });
+            const ring = new THREE.Mesh(geometry, material);
+            ring.rotation.x = Math.PI / 2;
+            currentGroup.add(ring);
+        }
+
+        // --- 7. CHEMICAL REACTION BUILDER ---
+        function triggerReaction() {
+            clearScene();
+            document.getElementById('status-text').innerText = "Water Molecule (H₂O) Formed!";
+
+            // Center Oxygen
+            const oxygen = new THREE.Mesh(sphereGeo, materials.oxygenCore);
+            oxygen.scale.set(0.7, 0.7, 0.7);
+            currentGroup.add(oxygen);
+
+            // Hydrogen 1
+            const hydrogen1 = new THREE.Mesh(sphereGeo, materials.proton);
+            hydrogen1.scale.set(0.35, 0.35, 0.35);
+            hydrogen1.position.set(-1.8, 1.2, 0);
+            currentGroup.add(hydrogen1);
+
+            // Hydrogen 2
+            const hydrogen2 = new THREE.Mesh(sphereGeo, materials.proton);
+            hydrogen2.scale.set(0.35, 0.35, 0.35);
+            hydrogen2.position.set(1.8, 1.2, 0);
+            currentGroup.add(hydrogen2);
+
+            // Covalent Bond Lines
+            createBond(0, 0, 0, -1.8, 1.2, 0);
+            createBond(0, 0, 0, 1.8, 1.2, 0);
+        }
+
+        function createBond(x1, y1, z1, x2, y2, z2) {
+            const points = [new THREE.Vector3(x1, y1, z1), new THREE.Vector3(x2, y2, z2)];
+            const geometry = new THREE.BufferGeometry().setFromPoints(points);
+            const material = new THREE.LineBasicMaterial({ color: 0x10b981, linewidth: 2 });
+            const line = new THREE.Line(geometry, material);
+            currentGroup.add(line);
+        }
+
+        // --- 8. ANIMATION & CONTROLS UPDATE LOOP ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Update the mouse controls smoothly
+            controls.update();
+
+            // Rotate electrons smoothly around their orbits
+            electrons.forEach(e => {
+                e.angle += e.speed;
+                e.mesh.position.x = Math.cos(e.angle) * e.radius;
+                e.mesh.position.z = Math.sin(e.angle) * e.radius;
+            });
+
+            renderer.render(scene, camera);
+        }
+
+        // Handle browser window scaling
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Start the App
+        loadAtom('hydrogen');
+        animate();
+    </script>
+</body>
+</html>
